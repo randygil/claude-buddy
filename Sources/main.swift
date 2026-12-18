@@ -721,7 +721,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         case .sessions: sessionsPage.setRows(model.sessionRows())
         case .commands: break
         }
+        updateSessionsBadge()
         trayView.needsDisplay = true
+    }
+
+    /// The Sessions button carries how many sessions are open, in amber while one needs you.
+    private var badgeKey = ""
+    private func updateSessionsBadge() {
+        let count = model.sessions.count, needsYou = !model.waiting.isEmpty
+        let key = "\(count) \(needsYou)"
+        guard key != badgeKey else { return }
+        badgeKey = key
+        if let icon = Self.sessionsIcon(count: count, needsYou: needsYou) { nav.setImage(icon, forSegment: 1) }
+    }
+
+    private static func sessionsIcon(count: Int, needsYou: Bool) -> NSImage? {
+        guard let list = NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "Sessions") else { return nil }
+        guard count > 0 else { return list }
+        let label = NSAttributedString(string: count > 9 ? "9+" : "\(count)",
+                                       attributes: [.font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: NSColor.black])
+        let ls = label.size()
+        let badge = NSSize(width: max(12, ceil(ls.width) + 5), height: 12)
+        let size = NSSize(width: list.size.width + badge.width / 2 + 2, height: max(list.size.height, 18))
+        return NSImage(size: size, flipped: false) { r in
+            // The symbol is a template: draw it, then paint it white, as the bar would.
+            let sym = NSRect(x: 0, y: (r.height - list.size.height) / 2, width: list.size.width, height: list.size.height)
+            list.draw(in: sym)
+            NSColor.white.set()
+            sym.fill(using: .sourceAtop)
+            let b = NSRect(x: r.maxX - badge.width, y: r.maxY - badge.height, width: badge.width, height: badge.height)
+            (needsYou ? NSColor(srgbRed: 1, green: 0.62, blue: 0.2, alpha: 1) : NSColor(white: 0.92, alpha: 1)).setFill()
+            NSBezierPath(roundedRect: b, xRadius: 6, yRadius: 6).fill()
+            label.draw(at: NSPoint(x: b.midX - ls.width / 2, y: b.midY - ls.height / 2))
+            return true
+        }
     }
 
     // MARK: Pages
@@ -730,6 +763,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         statsView = StatsView(model: model, today: today)
         commandsPage.onPick = { [weak self] cmd in self?.send(cmd) }
         sessionsPage.onPick = { [weak self] row in self?.model.jump(toSession: row.id) }
+        sessionsPage.onNew = { NewSession.open() }
         pageHost.translatesAutoresizingMaskIntoConstraints = false
         pageHost.widthAnchor.constraint(equalToConstant: MascotView.fullWidth).isActive = true
         pageHost.heightAnchor.constraint(equalToConstant: 30).isActive = true

@@ -132,17 +132,59 @@ enum TerminalTab {
     }
 }
 
-// MARK: - The Sessions page: a scrollable row with one button per open session
+// MARK: - Starting a new session in a new Ghostty window
+
+enum NewSession {
+    /// What the new window types into its shell. A shell function works too:
+    /// `defaults write com.touchbarclaude.app newSessionCommand claudework`.
+    static var command: String { UserDefaults.standard.string(forKey: "newSessionCommand") ?? "claude" }
+
+    /// Runs off the main thread: the first time, macOS asks whether Claude Buddy may control Ghostty.
+    static func open() {
+        let typed = command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let source = """
+        tell application id "com.mitchellh.ghostty"
+            activate
+            set cfg to new surface configuration
+            set initial input of cfg to "\(typed)" & linefeed
+            new window with configuration cfg
+        end tell
+        """
+        DispatchQueue.global(qos: .userInitiated).async {
+            var err: NSDictionary?
+            NSAppleScript(source: source)?.executeAndReturnError(&err)
+        }
+    }
+}
+
+final class FirstClickButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }   // clickable in the island
+}
+
+// MARK: - The Sessions page: "+" (new session), then a scrollable row with one button per open session
 
 final class SessionsPage: NSView, NSScrubberDataSource, NSScrubberFlowLayoutDelegate {
     private let scrubber = NSScrubber()
     private let empty = NSTextField(labelWithString: "No Claude sessions open")
+    private let newButton = FirstClickButton()
     private(set) var rows: [SessionRow] = []
     var onPick: ((SessionRow) -> Void)?
+    var onNew: (() -> Void)?
     private static let itemId = NSUserInterfaceItemIdentifier("session")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        newButton.translatesAutoresizingMaskIntoConstraints = false
+        if let plus = NSImage(systemSymbolName: "plus", accessibilityDescription: "New session") {
+            newButton.image = plus
+        } else {
+            newButton.title = "+"
+        }
+        newButton.bezelStyle = .rounded
+        newButton.target = self
+        newButton.action = #selector(newTapped)
+        addSubview(newButton)
+
         scrubber.translatesAutoresizingMaskIntoConstraints = false
         scrubber.dataSource = self
         scrubber.delegate = self
@@ -162,15 +204,20 @@ final class SessionsPage: NSView, NSScrubberDataSource, NSScrubberFlowLayoutDele
         addSubview(empty)
 
         NSLayoutConstraint.activate([
-            scrubber.leadingAnchor.constraint(equalTo: leadingAnchor),
+            newButton.leadingAnchor.constraint(equalTo: leadingAnchor),
+            newButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            newButton.widthAnchor.constraint(equalToConstant: 40),
+            scrubber.leadingAnchor.constraint(equalTo: newButton.trailingAnchor, constant: 6),
             scrubber.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrubber.topAnchor.constraint(equalTo: topAnchor),
             scrubber.bottomAnchor.constraint(equalTo: bottomAnchor),
-            empty.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            empty.leadingAnchor.constraint(equalTo: scrubber.leadingAnchor, constant: 10),
             empty.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func newTapped() { onNew?() }
 
     func setRows(_ list: [SessionRow]) {
         guard list != rows else { return }

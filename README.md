@@ -63,6 +63,8 @@ When Claude asks for permission it pulses amber and shows **✓ Yes** and **✕ 
 
 *(Added in this fork.)* One button per open Claude Code session: a dot for its state (amber needs you, blue working, green done), the project, its branch, the profile it runs under and how long it has been working. **Tap one to go to it**: in Ghostty, Terminal and iTerm you land on its own tab, elsewhere its app comes to the front. The first time, macOS asks whether Claude Buddy may control your terminal.
 
+The Sessions button carries how many sessions are open, in amber while one of them needs you. **+** on the left of the page opens a new Ghostty window and starts `claude` in it. To start something else, such as a shell function for another profile, run `defaults write com.touchbarclaude.app newSessionCommand claudework`.
+
 **Several Claude Code accounts.** If you run other profiles through `CLAUDE_CONFIG_DIR` (say `~/.claudework`), `./install.sh` adds the hooks to each of them, their sessions show up tagged with the profile (`work`), and today's stats count them too.
 
 #### / Commands
