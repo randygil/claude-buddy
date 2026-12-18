@@ -57,6 +57,21 @@ if [ -n "$transcript" ] && [ "$state" != "end" ]; then
     done
     chain=${chain# }
   fi
+  # Line 9: the Claude Code profile (the config folder's name, "" for the default ~/.claude), so
+  # sessions of several accounts can be told apart. Line 10: the terminal's tty, worked out once,
+  # so tapping a session can go to its exact tab (Ghostty, Terminal, iTerm) instead of just its app.
+  profile=${CLAUDE_CONFIG_DIR:-}; profile=${profile%/}; profile=${profile##*/}
+  profile=$(printf '%s' "$profile" | tr -cd 'A-Za-z0-9._-'); profile=${profile#.}
+  [ "$profile" = "claude" ] && profile=""
+  tty=""
+  [ -f "$meta/$sid" ] && tty=$(sed -n 10p "$meta/$sid")
+  if [ -z "$tty" ]; then
+    # Hooks themselves run without a terminal: the first ancestor that has one is Claude Code.
+    for p in $chain; do
+      tty=$(ps -o tty= -p "$p" 2>/dev/null | tr -cd 'a-z0-9')
+      case "$tty" in ttys*) break ;; *) tty="" ;; esac
+    done
+  fi
   # Lines 5-6: project and git branch. Read here because this runs inside Terminal or Claude, which
   # already have access to the folder; the app reading it could bring up a macOS permission prompt.
   project=${cwd##*/}; branch=""
@@ -80,7 +95,7 @@ GIT
   # Line 8: how Claude Code was started (cli, claude-vscode, claude-desktop...), so the Touch Bar can
   # leave out terminal-only commands where there's no terminal (the VS Code panel, the Claude app).
   entry=$(printf '%s' "${CLAUDE_CODE_ENTRYPOINT:-}" | tr -cd 'A-Za-z0-9._-')
-  printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "$app" "$chain" "$project" "$branch" "${pcmds# }" "$entry" > "$meta/$sid"
+  printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "$app" "$chain" "$project" "$branch" "${pcmds# }" "$entry" "$profile" "$tty" > "$meta/$sid"
 fi
 
 if [ "$state" = "end" ]; then

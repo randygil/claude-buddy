@@ -160,9 +160,9 @@ final class TodayStats {
             startISO = iso.string(from: start)   // transcripts use the same UTC format, so strings compare in time order
             files = [:]; replies = [:]; prompts = []; sessionIds = []
         }
-        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
         let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
-        if let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) {
+        for root in Self.transcriptRoots() {
+            guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { continue }
             for case let url as URL in walk where url.pathExtension == "jsonl" {
                 guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isRegularFile == true,
                       let m = v.contentModificationDate, m >= start else { continue }
@@ -174,6 +174,21 @@ final class TodayStats {
         t.prompts = prompts.count
         t.sessions = sessionIds.count
         return t
+    }
+
+    /// Where transcripts live: ~/.claude/projects, plus the same folder of every other Claude Code
+    /// profile in your home folder (~/.claudework and the like, used through CLAUDE_CONFIG_DIR).
+    static func transcriptRoots() -> [URL] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        var roots = [home.appendingPathComponent(".claude/projects")]
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? [] {
+            guard name.hasPrefix(".claude"), name != ".claude",
+                  name.dropFirst(7).allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { continue }
+            let dir = home.appendingPathComponent(name + "/projects")
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue { roots.append(dir) }
+        }
+        return roots
     }
 
     private func read(_ url: URL) {

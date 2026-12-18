@@ -20,6 +20,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>Claude Buddy asks your terminal to bring a Claude session's tab to the front when you tap it.</string>
   <key>ClaudeBuddySource</key><string>$(pwd | sed "s/&/\&amp;/g; s/</\&lt;/g")</string>
   <key>ClaudeBuddyCommit</key><string>$(git rev-parse --short HEAD 2>/dev/null)</string>
   <key>LSMinimumSystemVersion</key><string>10.15</string>

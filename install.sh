@@ -7,10 +7,20 @@ set -e
 cd "$(dirname "$0")"
 HOOK_DIR="$HOME/.claude/claudebar"
 SETTINGS="$HOME/.claude/settings.json"
+# Every Claude Code profile gets the hooks: ~/.claude, plus the other config folders in your home
+# folder that you use through CLAUDE_CONFIG_DIR (~/.claudework and the like). They all report to
+# the one ~/.claude/claudebar folder, so Claude Buddy shows the sessions of every account together.
+profiles() {
+  echo "$SETTINGS"
+  for d in "$HOME"/.claude?*; do
+    case "${d##*/.claude}" in *[!A-Za-z0-9_]*) continue ;; esac
+    [ -f "$d/settings.json" ] && echo "$d/settings.json"
+  done
+}
 AGENT="$HOME/Library/LaunchAgents/com.touchbarclaude.app.plist"
 
 if [ "$1" = "--uninstall" ]; then
-  python3 - "$SETTINGS" remove <<'PY'
+  profiles | while IFS= read -r one; do [ -f "$one" ] || continue; python3 - "$one" remove <<'PY'
 import json, sys
 p = sys.argv[1]
 s = json.load(open(p))
@@ -22,6 +32,7 @@ if not hooks: s.pop("hooks", None)
 if "claudebar" in s.get("statusLine", {}).get("command", ""): s.pop("statusLine")
 json.dump(s, open(p, "w"), indent=2)
 PY
+  done
   launchctl unload "$AGENT" 2>/dev/null || true
   rm -f "$AGENT"; pkill -x ClaudeBuddy || true; pkill -x TouchbarClaude || true
   rm -rf "$HOOK_DIR"
@@ -39,8 +50,9 @@ chmod +x "$HOOK_DIR/claudebar-hook.sh"
 cp hooks/claudebar-statusline.sh "$HOOK_DIR/claudebar-statusline.sh"
 chmod +x "$HOOK_DIR/claudebar-statusline.sh"
 
-[ -f "$SETTINGS" ] && cp "$SETTINGS" "$SETTINGS.claudebar-backup"
-python3 - "$SETTINGS" <<'PY'
+profiles | while IFS= read -r one; do
+[ -f "$one" ] && cp "$one" "$one.claudebar-backup"
+python3 - "$one" <<'PY'
 import json, os, sys
 p = sys.argv[1]
 s = json.load(open(p)) if os.path.exists(p) else {}
@@ -71,6 +83,7 @@ elif "claudebar" not in s["statusLine"].get("command", ""):
 json.dump(s, open(p, "w"), indent=2)
 print("Hooks installed in", p)
 PY
+done
 
 if [ "$1" = "--login" ]; then
   mkdir -p "$HOME/Library/LaunchAgents"

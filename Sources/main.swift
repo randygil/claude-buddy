@@ -440,12 +440,12 @@ final class MascotView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Room for the page + the page switcher (100 + 8). The 15"/16" Touch Bar has 660 pt for apps; the 13" one
+    /// Room for the page + the page switcher (124 + 8). The 15"/16" Touch Bar has 660 pt for apps; the 13" one
     /// (2008 px, not 2170) about 81 pt less, and the switcher buttons would be dropped if the page didn't shrink.
     /// Override with `defaults write com.touchbarclaude.app pageWidth -float <pt>`.
     static let fullWidth: CGFloat = {
         if let w = UserDefaults.standard.object(forKey: "pageWidth") as? Double, w >= 300 { return CGFloat(w) }
-        return smallTouchBar ? 467 : 552
+        return smallTouchBar ? 443 : 528
     }()
 
     /// 13-inch MacBook Pros with a Touch Bar (2016-2022).
@@ -512,15 +512,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     var fullView: MascotView!
     var statusItem: NSStatusItem!
 
-    // Pages: the mascot (status), "/" (slash commands) and stats, switched from the right of the bar.
-    enum Page: Int { case status, commands, stats }
+    // Pages: the mascot (status), the open sessions, "/" (slash commands) and stats, switched from the right of the bar.
+    enum Page: Int { case status, sessions, commands, stats }
     private(set) var page: Page = .status
     let pageHost = NSView()
     let commandsPage = CommandsPage(frame: .zero)
+    let sessionsPage = SessionsPage(frame: .zero)
     let today = TodayStats()
     var statsView: StatsView!
     var nav: NSSegmentedControl!
-    static let navWidth: CGFloat = 100
+    static let navWidth: CGFloat = 124
 
     /// Press Return after typing a command (off: it's typed and you press Return yourself).
     var runCommands: Bool {
@@ -711,6 +712,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         case .stats:
             today.refresh(ifOlderThan: 15)
             statsView.needsDisplay = true
+        case .sessions: sessionsPage.setRows(model.sessionRows())
         case .commands: break
         }
         trayView.needsDisplay = true
@@ -721,10 +723,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private func setupPages() {
         statsView = StatsView(model: model, today: today)
         commandsPage.onPick = { [weak self] cmd in self?.send(cmd) }
+        sessionsPage.onPick = { [weak self] row in self?.model.jump(toSession: row.id) }
         pageHost.translatesAutoresizingMaskIntoConstraints = false
         pageHost.widthAnchor.constraint(equalToConstant: MascotView.fullWidth).isActive = true
         pageHost.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        for v in [fullView!, commandsPage, statsView!] as [NSView] {
+        for v in [fullView!, sessionsPage, commandsPage, statsView!] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             pageHost.addSubview(v)
             NSLayoutConstraint.activate([
@@ -735,29 +738,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             ])
         }
 
-        // Three pages: the mascot (status), "/" (slash commands) and stats.
-        nav = FirstClickSegmentedControl(labels: ["", "/", ""], trackingMode: .selectOne, target: self, action: #selector(navChanged(_:)))
+        // Four pages: the mascot (status), the open sessions, "/" (slash commands) and stats.
+        nav = FirstClickSegmentedControl(labels: ["", "", "/", ""], trackingMode: .selectOne, target: self, action: #selector(navChanged(_:)))
         nav.setImage(Self.menuIcon(), forSegment: 0)
-        if let chart = NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: "Stats") {
-            nav.setImage(chart, forSegment: 2)
+        if let list = NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "Sessions") {
+            nav.setImage(list, forSegment: 1)
         } else {
-            nav.setLabel("Stats", forSegment: 2)
+            nav.setLabel("≡", forSegment: 1)
         }
-        nav.setLabel("/", forSegment: 1)
+        if let chart = NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: "Stats") {
+            nav.setImage(chart, forSegment: 3)
+        } else {
+            nav.setLabel("Stats", forSegment: 3)
+        }
+        nav.setLabel("/", forSegment: 2)
         nav.font = .systemFont(ofSize: 17, weight: .semibold)
-        for i in 0..<3 { nav.setWidth((Self.navWidth - 8) / 3, forSegment: i) }
+        for i in 0..<4 { nav.setWidth((Self.navWidth - 8) / 4, forSegment: i) }
         nav.widthAnchor.constraint(equalToConstant: Self.navWidth).isActive = true
-        setPage(.status)
+        // Open on another page: `defaults write com.touchbarclaude.app startPage -int 1` (1 = sessions).
+        setPage(Page(rawValue: UserDefaults.standard.integer(forKey: "startPage")) ?? .status)
     }
 
     func setPage(_ p: Page) {
         page = p
         fullView.isHidden = p != .status
         commandsPage.isHidden = p != .commands
+        sessionsPage.isHidden = p != .sessions
         statsView.isHidden = p != .stats
         nav.selectedSegment = p.rawValue
         switch p {
         case .commands: loadCommands()
+        case .sessions: sessionsPage.setRows(model.sessionRows())
         case .stats: today.refresh(ifOlderThan: 5)
         case .status: break
         }
