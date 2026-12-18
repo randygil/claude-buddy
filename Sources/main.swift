@@ -763,7 +763,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         statsView = StatsView(model: model, today: today)
         commandsPage.onPick = { [weak self] cmd in self?.send(cmd) }
         sessionsPage.onPick = { [weak self] row in self?.model.jump(toSession: row.id) }
-        sessionsPage.onNew = { NewSession.open() }
+        sessionsPage.onOpen = { folder in NewSession.open(in: folder) }
         pageHost.translatesAutoresizingMaskIntoConstraints = false
         pageHost.widthAnchor.constraint(equalToConstant: MascotView.fullWidth).isActive = true
         pageHost.heightAnchor.constraint(equalToConstant: 30).isActive = true
@@ -801,6 +801,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     func setPage(_ p: Page) {
         page = p
+        if p != .sessions { sessionsPage.stopPicking() }
         fullView.isHidden = p != .status
         commandsPage.isHidden = p != .commands
         sessionsPage.isHidden = p != .sessions

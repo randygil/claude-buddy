@@ -139,14 +139,18 @@ enum NewSession {
     /// `defaults write com.touchbarclaude.app newSessionCommand claudework`.
     static var command: String { UserDefaults.standard.string(forKey: "newSessionCommand") ?? "claude" }
 
+    private static func quoted(_ s: String) -> String {
+        "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+
     /// Runs off the main thread: the first time, macOS asks whether Claude Buddy may control Ghostty.
-    static func open() {
-        let typed = command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    static func open(in folder: String) {
         let source = """
         tell application id "com.mitchellh.ghostty"
             activate
             set cfg to new surface configuration
-            set initial input of cfg to "\(typed)" & linefeed
+            set initial working directory of cfg to \(quoted(folder))
+            set initial input of cfg to \(quoted(command)) & linefeed
             new window with configuration cfg
         end tell
         """
@@ -157,29 +161,68 @@ enum NewSession {
     }
 }
 
+// MARK: - The folders a new session can start in
+
+enum ProjectFolders {
+    /// Every folder Claude Code has been used in, under any profile, most recently used first.
+    static func list() -> [String] {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        var latest: [String: Date] = [:]
+        for root in TodayStats.transcriptRoots() {
+            let profile = root.deletingLastPathComponent()
+            let config = profile.lastPathComponent == ".claude"
+                ? home.appendingPathComponent(".claude.json") : profile.appendingPathComponent(".claude.json")
+            guard let data = try? Data(contentsOf: config),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let projects = json["projects"] as? [String: Any] else { continue }
+            for path in projects.keys {
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { continue }
+                // Claude Code names a project's transcript folder after its path, with a dash for every other character.
+                let folder = String(path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
+                let used = (try? root.appendingPathComponent(folder)
+                    .resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                latest[path] = max(latest[path] ?? .distantPast, used)
+            }
+        }
+        return latest.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
+    }
+
+    /// Short names for the bar: the folder's own name, with its parent's when two share it.
+    static func labels(_ paths: [String]) -> [String] {
+        let home = NSHomeDirectory()
+        let names = paths.map { $0 == home ? "~" : ($0 as NSString).lastPathComponent }
+        return zip(paths, names).map { path, name in
+            guard path != home, names.filter({ $0 == name }).count > 1 else { return name }
+            return ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent + "/" + name
+        }
+    }
+}
+
 final class FirstClickButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }   // clickable in the island
 }
 
-// MARK: - The Sessions page: "+" (new session), then a scrollable row with one button per open session
+// MARK: - The Sessions page: "+" (new session), then a scrollable row with one button per open session.
+// "+" swaps that row for the folders a new session can start in; ✕ swaps it back.
 
 final class SessionsPage: NSView, NSScrubberDataSource, NSScrubberFlowLayoutDelegate {
     private let scrubber = NSScrubber()
     private let empty = NSTextField(labelWithString: "No Claude sessions open")
     private let newButton = FirstClickButton()
     private(set) var rows: [SessionRow] = []
+    private var folders: [(path: String, label: String)] = []
+    private(set) var picking = false
     var onPick: ((SessionRow) -> Void)?
-    var onNew: (() -> Void)?
+    var onOpen: ((String) -> Void)?
     private static let itemId = NSUserInterfaceItemIdentifier("session")
+    private static let folderId = NSUserInterfaceItemIdentifier("folder")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         newButton.translatesAutoresizingMaskIntoConstraints = false
-        if let plus = NSImage(systemSymbolName: "plus", accessibilityDescription: "New session") {
-            newButton.image = plus
-        } else {
-            newButton.title = "+"
-        }
+        setButtonIcon()
         newButton.bezelStyle = .rounded
         newButton.target = self
         newButton.action = #selector(newTapped)
@@ -196,6 +239,7 @@ final class SessionsPage: NSView, NSScrubberDataSource, NSScrubberFlowLayoutDele
         layout.itemSpacing = 6
         scrubber.scrubberLayout = layout
         scrubber.register(SessionItemView.self, forItemIdentifier: Self.itemId)
+        scrubber.register(FolderItemView.self, forItemIdentifier: Self.folderId)
         addSubview(scrubber)
 
         empty.translatesAutoresizingMaskIntoConstraints = false
@@ -217,9 +261,38 @@ final class SessionsPage: NSView, NSScrubberDataSource, NSScrubberFlowLayoutDele
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc private func newTapped() { onNew?() }
+    private func setButtonIcon() {
+        let name = picking ? "xmark" : "plus"
+        if let img = NSImage(systemSymbolName: name, accessibilityDescription: picking ? "Cancel" : "New session") {
+            newButton.image = img
+        } else {
+            newButton.title = picking ? "✕" : "+"
+        }
+    }
+
+    @objc private func newTapped() {
+        if picking { stopPicking(); return }
+        let paths = ProjectFolders.list()
+        folders = Array(zip(paths, ProjectFolders.labels(paths))).map { (path: $0.0, label: $0.1) }
+        picking = true
+        setButtonIcon()
+        empty.stringValue = "No project folders yet"
+        empty.isHidden = !folders.isEmpty
+        scrubber.reloadData()
+    }
+
+    func stopPicking() {
+        guard picking else { return }
+        picking = false
+        folders = []
+        setButtonIcon()
+        empty.stringValue = "No Claude sessions open"
+        empty.isHidden = !rows.isEmpty
+        scrubber.reloadData()
+    }
 
     func setRows(_ list: [SessionRow]) {
+        guard !picking else { rows = list; return }   // shown again when picking ends
         guard list != rows else { return }
         // Same sessions in the same order: redraw them in place, so a finger scrolling isn't interrupted.
         let sameShape = list.map(\.id) == rows.map(\.id)
@@ -233,19 +306,30 @@ final class SessionsPage: NSView, NSScrubberDataSource, NSScrubberFlowLayoutDele
         }
     }
 
-    func numberOfItems(for scrubber: NSScrubber) -> Int { rows.count }
+    func numberOfItems(for scrubber: NSScrubber) -> Int { picking ? folders.count : rows.count }
 
     func scrubber(_ scrubber: NSScrubber, viewForItemAt index: Int) -> NSScrubberItemView {
+        if picking {
+            let v = scrubber.makeItem(withIdentifier: Self.folderId, owner: nil) as? FolderItemView ?? FolderItemView()
+            v.label = folders[index].label
+            return v
+        }
         let v = scrubber.makeItem(withIdentifier: Self.itemId, owner: nil) as? SessionItemView ?? SessionItemView()
         v.row = rows[index]
         return v
     }
 
     func scrubber(_ scrubber: NSScrubber, layout: NSScrubberFlowLayout, sizeForItemAt index: Int) -> NSSize {
-        NSSize(width: SessionItemView.width(of: rows[index]), height: 30)
+        NSSize(width: picking ? FolderItemView.width(of: folders[index].label) : SessionItemView.width(of: rows[index]), height: 30)
     }
 
     func scrubber(_ scrubber: NSScrubber, didSelectItemAt index: Int) {
+        if picking {
+            guard folders.indices.contains(index) else { return }
+            onOpen?(folders[index].path)
+            stopPicking()
+            return
+        }
         guard rows.indices.contains(index) else { return }
         onPick?(rows[index])
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { scrubber.selectedIndex = -1 }   // so the same one can be tapped again
@@ -307,5 +391,23 @@ final class SessionItemView: NSScrubberItemView {
             let ss = st.size()
             st.draw(at: NSPoint(x: box.maxX - Self.padding + 4 - ss.width, y: box.midY - ss.height / 2))
         }
+    }
+}
+
+final class FolderItemView: NSScrubberItemView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }   // clickable in the island
+    var label = "" { didSet { if label != oldValue { needsDisplay = true } } }
+    private static let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white]
+
+    static func width(of label: String) -> CGFloat {
+        ceil(NSAttributedString(string: label, attributes: attrs).size().width) + 24
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(white: 1, alpha: 0.14).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+        let t = NSAttributedString(string: label, attributes: Self.attrs)
+        let sz = t.size()
+        t.draw(at: NSPoint(x: bounds.midX - sz.width / 2, y: bounds.midY - sz.height / 2))
     }
 }
