@@ -64,6 +64,8 @@ wanted = [
     ("PostToolUse", "*", "working"),
     ("Notification", "permission_prompt", "waiting"),
     ("PermissionRequest", "*", "waiting"),
+    ("Elicitation", None, "asking"),
+    ("ElicitationResult", None, "working"),
     ("PostToolUseFailure", "*", "working"),
     ("Stop", None, "done"),
     ("SessionEnd", None, "end"),

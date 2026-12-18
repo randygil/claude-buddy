@@ -260,8 +260,11 @@ final class StatusModel {
             return sc
         case .waiting:
             let n = waiting.count
-            var sc = Scene(mood: .waiting, t: t, title: "Needs you",
-                           subtitle: n > 1 ? "\(n) sessions are asking for permission" : "Claude is asking for permission")
+            let questions = waiting.filter { $0.tool == "question" }.count
+            let sub = n > 1 ? (questions == n ? "\(n) sessions have a question for you"
+                                 : questions == 0 ? "\(n) sessions are asking for permission" : "\(n) sessions are waiting for you")
+                : questions == 1 ? "Claude has a question for you" : "Claude is asking for permission"
+            var sc = Scene(mood: .waiting, t: t, title: "Needs you", subtitle: sub)
             sc.heavy = heavy
             return sc
         case .working:
@@ -328,7 +331,10 @@ final class StatusModel {
     }
 
     /// The session asking for permission (the newest one, if several).
-    var waitingSessionId: String? { waiting.max { $0.updated < $1.updated }?.id }
+    var waitingSessionId: String? { waiting.filter { $0.tool != "question" }.max { $0.updated < $1.updated }?.id }
+
+    /// Yes / No only make sense for a permission prompt, not while Claude is asking you a question.
+    var showsAnswerButtons: Bool { mood == .waiting && waitingSessionId != nil }
 
     /// A few characters for small spaces (the island's right side): time at work, "!" or "✓".
     func shortStatus() -> (String, NSColor) {
@@ -493,9 +499,9 @@ final class MascotView: NSView {
         } else {
             // While Claude asks for permission, Yes / No take the right side; otherwise the status has it all.
             var left = bounds
-            if model.mood == .waiting { left.size.width -= QuickGauges.width + 8 }
+            if model.showsAnswerButtons { left.size.width -= QuickGauges.width + 8 }
             Renderer.draw(c, bounds: left, scene: model.scene(), compact: false)
-            if model.mood == .waiting { QuickGauges.drawAnswerButtons(c, bounds: bounds) }
+            if model.showsAnswerButtons { QuickGauges.drawAnswerButtons(c, bounds: bounds) }
         }
     }
 }
@@ -1030,7 +1036,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     /// Anywhere else (and at any other time) a tap jumps to the session.
     private func tappedStatus(at pt: CGPoint) -> Bool {
         let right = fullView.bounds.maxX
-        guard model.mood == .waiting, pt.x > right - QuickGauges.width - 8 else { return false }
+        guard model.showsAnswerButtons, pt.x > right - QuickGauges.width - 8 else { return false }
         answerPermission(approve: pt.x < right - QuickGauges.width / 2)
         return true
     }

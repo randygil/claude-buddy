@@ -1,6 +1,6 @@
 #!/bin/sh
 # Claude Buddy hook: records what each Claude Code session is doing.
-# Usage (from Claude Code hooks): claudebar-hook.sh idle|working|waiting|done|end
+# Usage (from Claude Code hooks): claudebar-hook.sh idle|working|waiting|asking|done|end
 # Writes ~/.claude/claudebar/sessions/<session_id> as: state since workStart updated tool
 # Must stay silent on stdout (UserPromptSubmit output would be added to the prompt).
 
@@ -16,6 +16,15 @@ tool=$(field tool_name)
 case "$tool" in *"Could not extract"*) tool="" ;; esac
 tool=$(printf '%s' "$tool" | tr -cd 'A-Za-z0-9_.-')
 [ -z "$sid" ] && sid=default
+# Claude asking you something (the AskUserQuestion tool, or an MCP server's form) also needs you,
+# but there is nothing to approve: it is recorded as waiting with the tool "question", and the
+# app leaves out Yes / No for it. Once you've answered, PostToolUse puts the session back to work.
+if [ "$state" = "asking" ]; then state=waiting; tool=question; fi
+if [ "$tool" = "AskUserQuestion" ]; then
+  case "$(field hook_event_name)" in
+    PreToolUse|PermissionRequest|Notification) state=waiting; tool=question ;;
+  esac
+fi
 sid=$(printf '%s' "$sid" | tr -cd 'A-Za-z0-9_-')
 f="$dir/$sid"
 
